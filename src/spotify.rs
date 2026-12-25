@@ -84,32 +84,30 @@ impl TrackInfo {
             }
         };
 
-        let track_part = truncate_ellipsis(&raw, cfg.width.max_chars());
-        if cfg.show_device
+        if cfg.show_device_text
             && let Some(dev) = self.device.bar_label()
         {
-            Some(format!("{track_part} · {dev}"))
+            Some(format!("{raw} · {dev}"))
         } else {
-            Some(track_part)
+            Some(raw)
         }
     }
-}
 
-/// Truncates a string cleanly on UTF-8 character boundaries with a single `…` ellipsis.
-pub fn truncate_ellipsis(input: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return String::new();
+    pub fn format_tooltip(&self) -> Option<String> {
+        if !self.is_active() {
+            return None;
+        }
+        let base = if self.artist.is_empty() {
+            self.title.clone()
+        } else {
+            format!("{} — {}", self.title, self.artist)
+        };
+        if let Some(dev) = self.device.short_label() {
+            Some(format!("{base} · {dev}"))
+        } else {
+            Some(base)
+        }
     }
-    let char_count = input.chars().count();
-    if char_count <= max_chars {
-        return input.to_string();
-    }
-    let keep = max_chars.saturating_sub(1);
-    let mut out: String = input.chars().take(keep).collect();
-    let trimmed = out.trim_end();
-    out.truncate(trimmed.len());
-    out.push('…');
-    out
 }
 
 pub fn format_mm_ss(secs: f64) -> String {
@@ -274,13 +272,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn truncates_utf8_cleanly() {
-        assert_eq!(truncate_ellipsis("Short", 10), "Short");
-        assert_eq!(truncate_ellipsis("Midnight City — M83", 12), "Midnight Ci…");
-        assert_eq!(truncate_ellipsis("Café del Mar — Energy 52", 8), "Café de…");
-    }
-
-    #[test]
     fn formats_mm_ss() {
         assert_eq!(format_mm_ss(0.0), "0:00");
         assert_eq!(format_mm_ss(65.9), "1:05");
@@ -312,6 +303,8 @@ mod tests {
             ..TrackInfo::default()
         };
         let mut cfg = AppConfig::default();
+        assert_eq!(track.format_status_bar(cfg), Some("Nights".to_string()));
+        cfg.format = BarFormat::TitleArtist;
         assert_eq!(
             track.format_status_bar(cfg),
             Some("Nights — Frank Ocean".to_string())

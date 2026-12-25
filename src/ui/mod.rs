@@ -53,7 +53,7 @@ struct RuntimeState {
     track: TrackInfo,
     artwork_track_id: String,
     artwork_image: Option<Retained<NSImage>>,
-    last_bar_render: Option<(PlayerState, Option<String>)>,
+    last_bar_render: Option<(PlayerState, PlaybackDevice, Option<String>, BarWidth)>,
     progress_timer: Option<Retained<NSTimer>>,
     global_monitor: Option<Retained<AnyObject>>,
 }
@@ -253,7 +253,7 @@ define_class!(
         fn toggle_show_device(&self, _sender: Option<&AnyObject>) {
             {
                 let mut st = self.ivars().state.borrow_mut();
-                st.config.show_device = !st.config.show_device;
+                st.config.show_device_text = !st.config.show_device_text;
                 st.config.save();
             }
             self.redraw_status_bar();
@@ -587,18 +587,30 @@ impl AppDelegate {
 
         let mut st = self.ivars().state.borrow_mut();
         let state = st.track.state;
+        let device = st.track.device.clone();
+        let width = st.config.width;
         let text = st.track.format_status_bar(st.config);
+        let tooltip = st.track.format_tooltip();
 
         // Skip AppKit/WindowServer compositing if status bar output hasn't changed.
-        if let Some((prev_state, ref prev_text)) = st.last_bar_render
+        if let Some((prev_state, ref prev_dev, ref prev_text, prev_width)) = st.last_bar_render
             && prev_state == state
+            && prev_dev == &device
             && prev_text == &text
+            && prev_width == width
         {
             return;
         }
 
-        assets.apply(&button, state, text.as_deref());
-        st.last_bar_render = Some((state, text));
+        assets.apply(
+            &button,
+            state,
+            &device,
+            text.as_deref(),
+            width.max_points(),
+            tooltip.as_deref(),
+        );
+        st.last_bar_render = Some((state, device, text, width));
     }
 
     fn redraw_popover(&self) {
@@ -803,11 +815,11 @@ impl AppDelegate {
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         menu.addItem(&make_menu_item(
             mtm,
-            "Show Playback Device",
+            "Show Device Name in Bar",
             sel!(toggleShowDevice:),
             self,
             0,
-            cfg.show_device,
+            cfg.show_device_text,
         ));
         menu.addItem(&make_menu_item(
             mtm,

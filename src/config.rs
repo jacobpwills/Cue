@@ -9,35 +9,35 @@ pub const LAUNCH_AGENT_LABEL: &str = "com.jacobpwills.cue";
 #[serde(rename_all = "snake_case")]
 pub enum BarFormat {
     #[default]
-    TitleArtist,
     TitleOnly,
+    TitleArtist,
     ArtistTitle,
 }
 
 impl BarFormat {
-    pub const ALL: [Self; 3] = [Self::TitleArtist, Self::TitleOnly, Self::ArtistTitle];
+    pub const ALL: [Self; 3] = [Self::TitleOnly, Self::TitleArtist, Self::ArtistTitle];
 
     pub const fn menu_label(self) -> &'static str {
         match self {
-            Self::TitleArtist => "Title — Artist",
             Self::TitleOnly => "Title Only",
+            Self::TitleArtist => "Title — Artist",
             Self::ArtistTitle => "Artist — Title",
         }
     }
 
     pub const fn index(self) -> isize {
         match self {
-            Self::TitleArtist => 0,
-            Self::TitleOnly => 1,
+            Self::TitleOnly => 0,
+            Self::TitleArtist => 1,
             Self::ArtistTitle => 2,
         }
     }
 
     pub const fn from_index(idx: isize) -> Self {
         match idx {
-            1 => Self::TitleOnly,
+            1 => Self::TitleArtist,
             2 => Self::ArtistTitle,
-            _ => Self::TitleArtist,
+            _ => Self::TitleOnly,
         }
     }
 }
@@ -54,19 +54,21 @@ pub enum BarWidth {
 impl BarWidth {
     pub const ALL: [Self; 3] = [Self::Compact, Self::Standard, Self::Wide];
 
-    pub const fn max_chars(self) -> usize {
+    /// Maximum rendered width in macOS points for the status bar text so it fits comfortably
+    /// alongside other items on notched MacBook displays regardless of uppercase/wide glyphs.
+    pub const fn max_points(self) -> f64 {
         match self {
-            Self::Compact => 22,
-            Self::Standard => 34,
-            Self::Wide => 48,
+            Self::Compact => 100.0,
+            Self::Standard => 130.0,
+            Self::Wide => 180.0,
         }
     }
 
     pub const fn menu_label(self) -> &'static str {
         match self {
-            Self::Compact => "Compact (22 chars)",
-            Self::Standard => "Standard (34 chars)",
-            Self::Wide => "Wide (48 chars)",
+            Self::Compact => "Compact",
+            Self::Standard => "Standard",
+            Self::Wide => "Wide",
         }
     }
 
@@ -95,21 +97,17 @@ pub struct AppConfig {
     pub width: BarWidth,
     #[serde(default)]
     pub hide_when_paused: bool,
-    #[serde(default = "default_true")]
-    pub show_device: bool,
-}
-
-const fn default_true() -> bool {
-    true
+    #[serde(default)]
+    pub show_device_text: bool,
 }
 
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            format: BarFormat::TitleArtist,
+            format: BarFormat::TitleOnly,
             width: BarWidth::Standard,
             hide_when_paused: false,
-            show_device: true,
+            show_device_text: false,
         }
     }
 }

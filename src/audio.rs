@@ -61,7 +61,7 @@ pub enum PlaybackDevice {
     #[default]
     Unknown,
     /// Playing locally on this Mac (with short label like `MacBook`, `AirPods Pro`, etc.).
-    Local(String),
+    Local { label: String, is_headphones: bool },
     /// Playing via Spotify Connect on another device (phone, speaker, TV, etc.).
     Remote,
 }
@@ -69,7 +69,7 @@ pub enum PlaybackDevice {
 impl PlaybackDevice {
     pub fn short_label(&self) -> Option<&str> {
         match self {
-            Self::Local(label) => Some(label.as_str()),
+            Self::Local { label, .. } => Some(label.as_str()),
             Self::Remote => Some("Other Device"),
             Self::Unknown => None,
         }
@@ -77,9 +77,24 @@ impl PlaybackDevice {
 
     pub fn bar_label(&self) -> Option<&str> {
         match self {
-            Self::Local(label) => Some(label.as_str()),
+            Self::Local { label, .. } => Some(label.as_str()),
             Self::Remote => Some("Remote"),
             Self::Unknown => None,
+        }
+    }
+
+    pub fn symbol_name(&self) -> &'static str {
+        match self {
+            Self::Local {
+                is_headphones: true,
+                ..
+            } => "headphones",
+            Self::Local {
+                is_headphones: false,
+                ..
+            } => "laptopcomputer",
+            Self::Remote => "iphone",
+            Self::Unknown => "music.note",
         }
     }
 }
@@ -104,6 +119,16 @@ pub fn detect_spotify_device(is_playing: bool) -> PlaybackDevice {
 
 pub fn classify_local_output(raw_name: &str) -> PlaybackDevice {
     let lower = raw_name.to_ascii_lowercase();
+    let is_headphones = lower.contains("airpod")
+        || lower.contains("headphone")
+        || lower.contains("buds")
+        || lower.contains("earbud")
+        || lower.contains("beats")
+        || lower.contains("bose")
+        || lower.contains("wh-")
+        || lower.contains("wf-")
+        || lower.contains("sony")
+        || lower.contains("sennheiser");
 
     let label = if lower.contains("macbook")
         || lower.contains("built-in")
@@ -133,7 +158,10 @@ pub fn classify_local_output(raw_name: &str) -> PlaybackDevice {
         }
     };
 
-    PlaybackDevice::Local(label)
+    PlaybackDevice::Local {
+        label,
+        is_headphones,
+    }
 }
 
 fn is_spotify_outputting_locally() -> Option<bool> {
@@ -292,15 +320,24 @@ mod tests {
     fn classifies_local_outputs_cleanly() {
         assert_eq!(
             classify_local_output("MacBook Pro Speakers"),
-            PlaybackDevice::Local("MacBook".to_string())
+            PlaybackDevice::Local {
+                label: "MacBook".to_string(),
+                is_headphones: false,
+            }
         );
         assert_eq!(
-            classify_local_output("Jacob's AirPods Pro"),
-            PlaybackDevice::Local("AirPods Pro".to_string())
+            classify_local_output("Alex's AirPods Pro"),
+            PlaybackDevice::Local {
+                label: "AirPods Pro".to_string(),
+                is_headphones: true,
+            }
         );
         assert_eq!(
             classify_local_output("WH-1000XM5"),
-            PlaybackDevice::Local("WH-1000XM5".to_string())
+            PlaybackDevice::Local {
+                label: "WH-1000XM5".to_string(),
+                is_headphones: true,
+            }
         );
     }
 

@@ -1,21 +1,25 @@
+use crate::audio::PlaybackDevice;
 use crate::spotify::PlayerState;
-use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Bool};
+use objc2::runtime::AnyObject;
 use objc2::AnyThread;
 use objc2_app_kit::{
-    NSBezierPath, NSCellImagePosition, NSColor, NSFont, NSFontAttributeName, NSFontWeightMedium,
-    NSFontWeightRegular, NSForegroundColorAttributeName, NSImage, NSImageSymbolConfiguration,
-    NSStatusBarButton,
+    NSAttributedStringNSStringDrawing, NSCellImagePosition, NSColor, NSFont, NSFontAttributeName,
+    NSFontWeightMedium, NSFontWeightRegular, NSForegroundColorAttributeName, NSImage,
+    NSImageSymbolConfiguration, NSStatusBarButton,
 };
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSAttributedString, NSDictionary, NSString};
 
-/// Cached Retina-crisp menu bar icons and typography so status bar updates never
-/// allocate images or look up fonts repeatedly.
+/// Cached Retina-crisp SF Symbol device icons and typography so status bar updates
+/// fit cleanly on notched MacBooks via exact pixel-width measurement.
 pub struct StatusBarAssets {
-    icon_playing: Retained<NSImage>,
-    icon_paused: Retained<NSImage>,
+    icon_laptop_playing: Retained<NSImage>,
+    icon_headphones_playing: Retained<NSImage>,
+    icon_remote_playing: Retained<NSImage>,
+    icon_note_playing: Retained<NSImage>,
+    icon_laptop_paused: Retained<NSImage>,
+    icon_headphones_paused: Retained<NSImage>,
+    icon_remote_paused: Retained<NSImage>,
     icon_idle: Retained<NSImage>,
     attrs_playing: Retained<NSDictionary<NSString, AnyObject>>,
     attrs_paused: Retained<NSDictionary<NSString, AnyObject>>,
@@ -23,9 +27,17 @@ pub struct StatusBarAssets {
 
 impl StatusBarAssets {
     pub fn new() -> Self {
-        let icon_playing = make_eq_icon(0.11, 0.73, 0.33, 1.0, false);
-        let icon_paused = make_eq_icon(0.55, 0.55, 0.58, 0.85, true);
-        let icon_idle = make_idle_icon();
+        let emerald = NSColor::colorWithSRGBRed_green_blue_alpha(0.11, 0.78, 0.36, 1.0);
+
+        let icon_laptop_playing = make_symbol_icon("laptopcomputer", 12.0, Some(&emerald));
+        let icon_headphones_playing = make_symbol_icon("headphones", 12.0, Some(&emerald));
+        let icon_remote_playing = make_symbol_icon("iphone", 12.0, Some(&emerald));
+        let icon_note_playing = make_symbol_icon("music.note", 12.0, Some(&emerald));
+
+        let icon_laptop_paused = make_symbol_icon("laptopcomputer", 12.0, None);
+        let icon_headphones_paused = make_symbol_icon("headphones", 12.0, None);
+        let icon_remote_paused = make_symbol_icon("iphone", 12.0, None);
+        let icon_idle = make_symbol_icon("music.note", 12.0, None);
 
         // SAFETY: AppKit static font weight and attribute key constants.
         let (w_med, w_reg, font_key, color_key) = unsafe {
@@ -51,27 +63,60 @@ impl StatusBarAssets {
         );
 
         Self {
-            icon_playing,
-            icon_paused,
+            icon_laptop_playing,
+            icon_headphones_playing,
+            icon_remote_playing,
+            icon_note_playing,
+            icon_laptop_paused,
+            icon_headphones_paused,
+            icon_remote_paused,
             icon_idle,
             attrs_playing,
             attrs_paused,
         }
     }
 
-    pub fn apply(&self, button: &NSStatusBarButton, state: PlayerState, text: Option<&str>) {
+    pub fn apply(
+        &self,
+        button: &NSStatusBarButton,
+        state: PlayerState,
+        device: &PlaybackDevice,
+        text: Option<&str>,
+        max_points: f64,
+        tooltip: Option<&str>,
+    ) {
+        if let Some(tip) = tooltip {
+            button.setToolTip(Some(&NSString::from_str(tip)));
+        } else {
+            button.setToolTip(None);
+        }
+
         match (state, text) {
             (PlayerState::Playing, Some(label)) => {
-                button.setImage(Some(&self.icon_playing));
+                let icon = match device.symbol_name() {
+                    "laptopcomputer" => &self.icon_laptop_playing,
+                    "headphones" => &self.icon_headphones_playing,
+                    "iphone" => &self.icon_remote_playing,
+                    _ => &self.icon_note_playing,
+                };
+                button.setImage(Some(icon));
                 button.setImagePosition(NSCellImagePosition::ImageLeft);
-                let title = format!("\u{2009}{label}");
+                let fitted = fit_to_width(label, max_points, &self.attrs_playing);
+                let title = format!("\u{2009}{fitted}");
                 let attr = make_attr_string(&title, &self.attrs_playing);
                 button.setAttributedTitle(&attr);
             }
             (PlayerState::Paused, Some(label)) => {
-                button.setImage(Some(&self.icon_paused));
+                let icon = match device.symbol_name() {
+                    "laptopcomputer" => &self.icon_laptop_paused,
+                    "headphones" => &self.icon_headphones_paused,
+                    "iphone" => &self.icon_remote_paused,
+                    _ => &self.icon_idle,
+                };
+                button.setImage(Some(icon));
                 button.setImagePosition(NSCellImagePosition::ImageLeft);
-                let title = format!("\u{2009}{label}");
+                let fitted = fit_to_width(label, max_points, &self.attrs_paused);
+                let title = format!("\u{2009}{fitted}");
                 let attr = make_attr_string(&title, &self.attrs_paused);
                 button.setAttributedTitle(&attr);
             }
@@ -83,6 +128,47 @@ impl StatusBarAssets {
             }
         }
     }
+}
+
+/// Truncates `text` with `…` by measuring actual rendered AppKit pixel width so wide
+/// uppercase titles fit cleanly within `max_points` on notched MacBooks.
+fn fit_to_width(
+    text: &str,
+    max_points: f64,
+    attrs: &NSDictionary<NSString, AnyObject>,
+) -> String {
+    if measure_width(text, attrs) <= max_points {
+        return text.to_string();
+    }
+
+    let chars: Vec<char> = text.chars().collect();
+    let mut lo = 1_usize;
+    let mut hi = chars.len();
+    let mut best = String::from("…");
+
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2;
+        let mut candidate: String = chars[..mid].iter().collect();
+        let trimmed_len = candidate.trim_end().len();
+        candidate.truncate(trimmed_len);
+        candidate.push('…');
+
+        if measure_width(&candidate, attrs) <= max_points {
+            best = candidate;
+            lo = mid + 1;
+        } else if mid == 0 {
+            break;
+        } else {
+            hi = mid - 1;
+        }
+    }
+
+    best
+}
+
+fn measure_width(text: &str, attrs: &NSDictionary<NSString, AnyObject>) -> f64 {
+    let attr = make_attr_string(text, attrs);
+    attr.size().width
 }
 
 fn make_attr_string(
@@ -100,46 +186,35 @@ fn make_attr_string(
     }
 }
 
-/// Crisp 3-bar minimal audio glyph (Spotify green when playing, template gray when paused).
-fn make_eq_icon(r: f64, g: f64, b: f64, a: f64, template: bool) -> Retained<NSImage> {
-    let size = CGSize::new(11.0, 12.0);
-    let block = RcBlock::new(move |_rect: CGRect| -> Bool {
-        let color = if template {
-            NSColor::blackColor()
-        } else {
-            NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, a)
-        };
-        color.setFill();
-
-        // Three optically balanced vertical rounded bars
-        let bars = [
-            (1.0_f64, 2.5_f64, 2.0_f64, 5.5_f64),
-            (4.5_f64, 1.5_f64, 2.0_f64, 9.0_f64),
-            (8.0_f64, 3.0_f64, 2.0_f64, 6.5_f64),
-        ];
-        for (x, y, w, h) in bars {
-            let rect = CGRect::new(CGPoint::new(x, y), CGSize::new(w, h));
-            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, 1.0, 1.0).fill();
-        }
-        Bool::YES
-    });
-
-    let image = NSImage::imageWithSize_flipped_drawingHandler(size, false, &block);
-    image.setTemplate(template);
-    image
-}
-
-fn make_idle_icon() -> Retained<NSImage> {
+fn make_symbol_icon(name: &str, point_size: f64, tint: Option<&NSColor>) -> Retained<NSImage> {
     // SAFETY: `NSFontWeightMedium` is an AppKit static constant.
     let weight = unsafe { NSFontWeightMedium };
-    if let Some(sym) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-        &NSString::from_str("music.note"),
+    let sym = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        &NSString::from_str(name),
         None,
-    ) {
-        let cfg = NSImageSymbolConfiguration::configurationWithPointSize_weight(12.0, weight);
-        let configured = sym.imageWithSymbolConfiguration(&cfg).unwrap_or(sym);
-        configured.setTemplate(true);
+    )
+    .or_else(|| {
+        NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            &NSString::from_str("music.note"),
+            None,
+        )
+    });
+
+    if let Some(sym) = sym {
+        let base_cfg = NSImageSymbolConfiguration::configurationWithPointSize_weight(point_size, weight);
+        let configured = if let Some(color) = tint {
+            let color_cfg = NSImageSymbolConfiguration::configurationWithHierarchicalColor(color);
+            let combined = base_cfg.configurationByApplyingConfiguration(&color_cfg);
+            let img = sym.imageWithSymbolConfiguration(&combined).unwrap_or(sym);
+            img.setTemplate(false);
+            img
+        } else {
+            let img = sym.imageWithSymbolConfiguration(&base_cfg).unwrap_or(sym);
+            img.setTemplate(true);
+            img
+        };
         return configured;
     }
-    make_eq_icon(0.5, 0.5, 0.5, 1.0, true)
+
+    NSImage::new()
 }
